@@ -1,165 +1,148 @@
 # kolaysms/kolaysms-php
 
-PHP client for the [KolaySMS](https://kolaysms.com.tr) SMS API. It has no hard framework dependency, targets PHP 7.4+, and optionally integrates with Laravel 8–12.
+[KolaySMS](https://kolaysms.com.tr) SMS API’si için PHP istemcisi. Sert bir çatı bağımlılığı yoktur, PHP 7.4+ hedefler ve isteğe bağlı olarak Laravel ile bütünleşir.
+
+A PHP client for the [KolaySMS](https://kolaysms.com.tr) SMS API. It has no hard framework dependency, targets PHP 7.4+, and optionally integrates with Laravel.
+
+**Bir KolaySMS hesabı ve API anahtarı gerekir.** Bu kütüphane WordPress.org, Automattic veya Laravel LLC ile bağlı değildir.
 
 A **KolaySMS account and API token are required**. This library is not affiliated with WordPress.org, Automattic, or Laravel LLC.
 
-The default license is **MIT**. The author can change that later if needed.
+Varsayılan lisans **MIT**’tir.
 
-> **Turkish:** See [README.tr.md](README.tr.md) for the Turkish documentation.
+---
 
-## Installation
+## Türkçe
+
+### Nedir?
+
+`KolaySms\Client` ile SMS gönderir, Türk cep numaralarını normelleştirir, başarıyı `ID:` satırından okur ve isteğe bağlı bir OTP yardımcısı sunar.
+
+### Özellikler
+
+- `https://kolaysms.com.tr/api/send` adresine `token`, `numara`, `mesaj` gönderimi
+- `0532…`, `+90`, `0090…`, `532…` → `905XXXXXXXXX` (sabit hat ve yabancı numaralar reddedilir)
+- Başarı: HTTP 2xx **ve** `ID:<ileti kimliği>`. Anahtar sonuçlarda veya istisnalarda dönmez
+- **ASCII kipi varsayılan olarak açık** (`Çiğ` → `Cig`). KolaySMS UTF-8 kabul eder; teslimat operatöre bağlı olabilir
+- cURL taşıması veya `TransportInterface` / PSR-18
+- OTP: HMAC-SHA256, `hash_equals`, düz metin kod saklanmaz / döndürülmez
+- Laravel servis sağlayıcı, cephe ve bildirim kanalı (`kolaysms`)
+
+### Gereksinimler
+
+- PHP 7.4+
+- Yerleşik taşıma için `ext-curl` **veya** bir PSR-18 istemci
+
+### Kurulum
 
 ```bash
 composer require kolaysms/kolaysms-php
 ```
 
-Until the package is published on Packagist, require it from a path or VCS repository.
+Paket Packagist’e yayınlanana kadar bu GitHub deposunu VCS veya path olarak ekleyin.
 
-## Sending an SMS
+### Yapılandırma ve kullanım
 
 ```php
 use KolaySms\Client;
 use KolaySms\Exception\KolaySmsException;
 
 $client = new Client(getenv('KOLAYSMS_TOKEN'));
+// UTF-8 göndermek için: new Client($token, ['ascii_mode' => false]);
 
 try {
     $result = $client->send('0532 123 45 67', 'Merhaba Dünya');
     if ($result->isSuccess()) {
         echo $result->getMessageId();
     } else {
-        // Failure body (truncated), no token is included
         echo $result->getErrorCode() . ': ' . $result->getBody();
     }
-
-    // Or throw a typed ApiException on failure:
     $result->throwOnFailure();
 } catch (KolaySmsException $e) {
-    // Invalid phone, empty message, missing token, transport error, or API failure
+    // geçersiz telefon, boş ileti, eksik anahtar, iletişim veya API hatası
 }
 ```
 
-`send()` posts `token`, `numara` and `mesaj` to `https://kolaysms.com.tr/api/send`.
-
-- Phone numbers such as `0532…`, `+90 532…`, `0090…` and `532…` are normalised to `905XXXXXXXXX`. Landlines and foreign numbers are rejected (`InvalidPhoneException`).
-- A successful HTTP 2xx body contains `ID:` followed by a message id. That id is trimmed and returned. Any other body (or a non-2xx HTTP status, even if the body happens to contain `ID:`) is a failure, and the truncated raw body is available as the error text.
-- The API token is never returned in results or exception messages.
-
-### ASCII mode (on by default)
-
-Turkish characters are transliterated to ASCII before send (`Çiğ` → `Cig`). **Leave this on** unless you have confirmed that accented text is delivered. KolaySMS itself accepts UTF-8, but some mobile operators may not deliver messages that contain Turkish characters.
+OTP yardımcısı:
 
 ```php
-$client = new Client($token, ['ascii_mode' => false]); // send UTF-8 unchanged
-```
-
-### HTTP transport
-
-By default the client uses a built-in cURL transport (`ext-curl`). You can inject any `KolaySms\Http\TransportInterface`, including `KolaySms\Http\Psr18Transport` with a PSR-18 client and PSR-17 request/stream factories.
-
-```php
-use KolaySms\Client;
-use KolaySms\Http\Psr18Transport;
-
-$transport = new Psr18Transport($psr18Client, $requestFactory, $streamFactory);
-$client = new Client($token, [], $transport);
-```
-
-## OTP helper
-
-```php
-use KolaySms\Client;
-use KolaySms\Otp\MemoryStorage;   // or Psr16Storage($psr16Cache)
+use KolaySms\Otp\MemoryStorage; // veya Psr16Storage($psr16Cache)
 use KolaySms\Otp\OtpService;
 
 $otp = new OtpService($client, new MemoryStorage(), [
-    'secret' => getenv('KOLAYSMS_OTP_SECRET'), // required; used as the HMAC key
+    'secret' => getenv('KOLAYSMS_OTP_SECRET'), // HMAC anahtarı
     'expiry' => 300,
     'cooldown' => 60,
     'max_sends' => 5,
     'max_attempts' => 5,
 ]);
-
 $otp->sendCode('0532 123 45 67', 'login', $sessionId);
-// The plaintext code is sent in the SMS only. It is stored as HMAC-SHA256 and never returned.
-
 $check = $otp->verifyCode('0532 123 45 67', 'login', $userInput, $sessionId);
-if ($check->isValid()) {
-    // single-use: the hash is deleted
-}
 ```
 
-Comparison uses `hash_equals`. `sendCode()` / `verifyCode()` never include the plaintext code in the result object.
+Laravel: `php artisan vendor:publish --tag=kolaysms-config`, sonra `.env` içinde `KOLAYSMS_TOKEN` (isteğe bağlı `KOLAYSMS_ASCII_MODE`, `KOLAYSMS_OTP_SECRET`). `KolaySms::send('0532…', 'Merhaba')`. Bildirim kanalı adı `kolaysms` şeklindedir; `toKolaySms()` bir dizge, dizi veya `KolaySmsMessage` döndürebilir.
 
-## Laravel
+### Durum / Status
 
-The service provider and `KolaySms` facade are auto-discovered.
+Sürüm **1.0.0**. Bu ortamda (PHP 8.4.28, Europe/Istanbul) PHPUnit 43 test / 106 iddia, PHPStan düzey 6 (Laravel hariç `src`) ve PHPCS PSR-12 temizdir. Laravel duman testleri 11.57.2, 12.75.0 ve 13.45.0 üzerinde taklit HTTP ile geçti. Laravel 8–10 bu PHP sürümünde çalıştırılmadı. Paket Packagist’e yayınlanmadı. **Gerçek SMS gönderimi test edilmedi.**
 
-```bash
-php artisan vendor:publish --tag=kolaysms-config
-```
+### Lisans
 
-Set `KOLAYSMS_TOKEN` in `.env`. Optional: `KOLAYSMS_ASCII_MODE`, `KOLAYSMS_OTP_SECRET`, and the other keys in `config/kolaysms.php`.
+MIT. `LICENSE` dosyasına bakın.
 
-```php
-use KolaySms\Laravel\Facades\KolaySms;
+---
 
-KolaySms::send('0532 123 45 67', 'Merhaba');
-```
+## English
 
-### Notification channel
+### What it is
 
-Return a string, an array, or a `KolaySmsMessage` from `toKolaySms()`:
+A typed PHP client for KolaySMS: send SMS, normalise Turkish mobiles, parse `ID:` success, and optionally issue hashed OTPs. Laravel 8–12 APIs are supported; see Status for which versions were executed.
 
-```php
-use Illuminate\Notifications\Notification;
-use KolaySms\Laravel\KolaySmsMessage;
+### Features
 
-class LoginCode extends Notification
-{
-    public function via($notifiable)
-    {
-        return ['kolaysms'];
-    }
+- POST `token`, `numara`, `mesaj` to `https://kolaysms.com.tr/api/send`
+- Phone normalisation to `905XXXXXXXXX`; landlines and foreign numbers are rejected
+- Success only when the HTTP status is 2xx **and** the body contains `ID:<message id>` (a non-2xx response is a failure even if the body contains `ID:`)
+- The API token is never returned in results or exception messages
+- **ASCII mode on by default.** KolaySMS accepts UTF-8, but some operators may not deliver Turkish characters
+- Built-in cURL transport, or inject `TransportInterface` / `Psr18Transport`
+- OTP helper with HMAC-SHA256 and `hash_equals`; plaintext codes are never stored or returned
+- Optional Laravel provider, facade and `kolaysms` notification channel
 
-    public function toKolaySms($notifiable)
-    {
-        return (new KolaySmsMessage())
-            ->message('Your code is ' . $this->code);
-        // Or: return ['to' => $notifiable->phone, 'message' => '...'];
-    }
-}
-
-// On the notifiable:
-public function routeNotificationForKolaysms($notification)
-{
-    return $this->phone;
-}
-```
-
-The channel uses the bound `KolaySms\Client`. Bind `KolaySms\Http\TransportInterface` in a service provider if you want to swap the HTTP layer (for example in tests).
-
-If a PSR-16 `CacheInterface` (or Laravel’s `cache.store`) is available, the OTP service uses it; otherwise it falls back to in-memory storage (not suitable for multiple app servers).
-
-Laravel 8–12 APIs used here (`ServiceProvider`, config publish, `Notification::extend`, facades) are intended to be compatible across those versions. Runtime smoke tests on this box (PHP 8.4.28, Europe/Istanbul) passed on Laravel 11.57.2, 12.75.0 and 13.45.0 (a current `composer create-project laravel/laravel` currently installs Laravel 13). Laravel 8–10 were not executed here because this PHP runtime is newer than those versions officially support.
-
-## Requirements
+### Requirements
 
 - PHP 7.4 or later
 - `ext-curl` for the built-in transport, **or** a PSR-18 client
 
-## Development
+### Installation
 
 ```bash
-composer install
-vendor/bin/phpunit
-vendor/bin/phpstan analyse
-vendor/bin/phpcs
+composer require kolaysms/kolaysms-php
 ```
 
-Do not send real SMS from tests. Unit tests mock the HTTP transport.
+Until the package is on Packagist, require this GitHub repository as a VCS or path repository.
 
-## Changelog
+### Configuration and usage
 
-See [CHANGELOG.md](CHANGELOG.md).
+See the PHP examples in the Turkish section above (the same API). Set `KOLAYSMS_TOKEN` in Laravel’s `.env`. Publish config with `php artisan vendor:publish --tag=kolaysms-config`. Bind `KolaySms\Http\TransportInterface` in tests if you need to swap the HTTP layer.
+
+### Durum / Status
+
+Version **1.0.0**. In this workspace (PHP 8.4.28, Europe/Istanbul): PHPUnit 43 tests / 106 assertions, PHPStan level 6 on `src` excluding Laravel, and PHPCS PSR-12 were clean. Laravel smoke tests passed on 11.57.2, 12.75.0 and 13.45.0 with mocked HTTP. Laravel 8–10 were not run here because this PHP runtime is newer than those versions officially support. The package has not been published to Packagist. **Real SMS sending was not tested.**
+
+### License
+
+MIT. See `LICENSE`.
+
+Development: `composer install`, then `vendor/bin/phpunit`, `vendor/bin/phpstan analyse`, `vendor/bin/phpcs`. Do not send real SMS from tests.
+
+---
+
+## 💝 Destekle / Support
+
+Eğer bu proje sana yararlı olduysa, lütfen destekle:
+
+- **Bağış**: [nowpayments.io/donation/tapsin](https://nowpayments.io/donation/tapsin)
+- **GitHub Sponsor**: [Sponsor olmak için tıkla](https://github.com/sponsors/tapsin)
+- **Ko-fi**: [Ko-fi.com/tapsin](https://ko-fi.com/tapsin)
+- ⭐ **GitHub'da yıldız ver** — Gratis ve yardımcı! 

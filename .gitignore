@@ -5,3 +5,6 @@
 .phpcs-cache
 /tmp/
 *.router
+/scratch/
+/.router/
+tools/ai.py
