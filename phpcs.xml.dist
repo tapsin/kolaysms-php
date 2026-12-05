@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<ruleset name="KolaySms">
+    <description>PSR-12 for kolaysms/kolaysms-php.</description>
+    <file>src</file>
+    <file>tests</file>
+    <file>config</file>
+    <exclude-pattern>*/vendor/*</exclude-pattern>
+    <exclude-pattern>*/tests/smoke/*</exclude-pattern>
+    <arg name="extensions" value="php"/>
+    <arg value="ps"/>
+    <rule ref="PSR12"/>
+</ruleset>
